@@ -181,7 +181,27 @@ function mediaView(box, options, mode) {
   const call = (op, value) => current ? deckCommand('media', { id: current.id, op, value }) : Promise.reject(new Error('No media player selected'));
   const controls = h('div', 'deck-toolbar'); box.append(controls);
   let seek = null, shuffle = null, repeat = null;
-  if (mode === 'seek') { seek = slider('Playback position', value => call('seek', value)); box.append(seek.input, seek.number); }
+  let seekAlive = false, seekPositionMs = 0, seekReceivedAt = 0, seekPlaying = false, seekDuration = 0, seekTrackId = '';
+  function seekTick() {
+    if (!seekAlive || !seek) return;
+    if (seekPlaying && seekReceivedAt > 0 && document.activeElement !== seek.input) {
+      const e = performance.now() - seekReceivedAt;
+      const i = Math.min(seekDuration || Infinity, seekPositionMs + e);
+      const s = Math.floor(i / 1000), d = Math.floor(seekDuration / 1000);
+      seek.number.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} / ${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')} s`;
+      if (document.activeElement !== seek.input) {
+        seek.input.value = String(Math.round(i));
+        seek.input.style.setProperty('--p', Math.max(0, Math.min(100, i / (seekDuration || 1) * 100)) + '%');
+      }
+    }
+    requestAnimationFrame(seekTick);
+  }
+  if (mode === 'seek') {
+    seek = slider('Playback position', value => call('seek', value));
+    box.append(seek.input, seek.number);
+    seekAlive = true;
+    requestAnimationFrame(seekTick);
+  }
   else if (mode === 'modes') {
     shuffle = button('Shuffle', () => call('shuffle', current.shuffle ? 0 : 1));
     repeat = button('Repeat', () => call('repeat', current.repeat === 'None' ? 1 : current.repeat === 'Track' ? 2 : 0));
@@ -191,7 +211,25 @@ function mediaView(box, options, mode) {
     current = selectedPlayer(data, options);
     title.textContent = current?.title || t('w.noMediaSelected'); source.textContent = current?.name || 'Choose a source in Media sources';
     controls.querySelectorAll('button').forEach(b => b.disabled = !current);
-    if (seek) { seek.input.max = Math.max(1, current?.duration || 1); seek.set(current?.position || 0); seek.number.textContent = `${Math.floor((current?.position || 0) / 1000)} / ${Math.floor((current?.duration || 0) / 1000)} s`; seek.input.disabled = !current?.canSeek; }
+    if (seek) {
+      const nId = current ? (current.id + '|' + current.title) : '';
+      const p = current?.position || 0;
+      const dur = Math.max(1, current?.duration || 1);
+      const playing = !!(current && current.status !== 'Paused' && current.status !== 'Stopped' && current.status !== 'Closed');
+      if (nId !== seekTrackId || p < seekPositionMs - 2000) seekTrackId = nId;
+      seekPositionMs = p;
+      seekReceivedAt = performance.now();
+      seekPlaying = playing;
+      seekDuration = dur;
+      seek.input.max = String(dur);
+      seek.input.disabled = !current?.canSeek;
+      if (document.activeElement !== seek.input) {
+        seek.input.value = String(p);
+        seek.input.style.setProperty('--p', Math.max(0, Math.min(100, p / dur * 100)) + '%');
+      }
+      const s = Math.floor(p / 1000), d = Math.floor(dur / 1000);
+      seek.number.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} / ${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')} s`;
+    }
     if (shuffle) { shuffle.disabled = !current?.canShuffle; shuffle.setAttribute('aria-pressed', String(!!current?.shuffle)); }
     if (repeat) { repeat.disabled = !current?.canRepeat; repeat.textContent = 'Repeat: ' + (current?.repeat || 'None'); }
   };
@@ -654,7 +692,7 @@ integrationWidget('obs-mixer', 'OBS mixer', 'obs', (root, data, send) => {
     s.set(input.volume || 0); s.input.disabled = input.volume == null;
     const mute = button(input.muted ? 'Unmute' : 'Mute', ()=>send('mute',{id:input.id,enabled:!input.muted}), 'Mute ' + input.name);
     mute.disabled = input.muted == null;
-    root.append(h('div','deck-channel',h('div','deck-channel-name',input.name),s.input,h('div','deck-channel-foot',s.number,mute)));
+    root.append(h('div','deck-channel',h('div','deck-channel-name',input.name),s.input,h('div','deck-channel-foot',s.number,mute));
   }
 });
 integrationWidget('obs-scenes', 'OBS scenes', 'obs', (root, data, send) => {
